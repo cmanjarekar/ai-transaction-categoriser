@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>AI Transaction Categoriser</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+    <style>
+        body { font-family: system-ui, sans-serif; margin: 0; background: #f5f7fa; color: #1f2933; }
+        header { background: #1f4e79; color: #fff; padding: 20px 32px; }
+        header p { margin: 4px 0 0; opacity: .85; }
+        main { max-width: 1100px; margin: 24px auto; padding: 0 16px; }
+        .card { background: #fff; border-radius: 8px; padding: 20px; margin-bottom: 20px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+        button { background: #1f4e79; color: #fff; border: 0; padding: 8px 16px; border-radius: 6px; cursor: pointer; }
+        button:disabled { opacity: .5; }
+        table { width: 100%; border-collapse: collapse; font-size: 14px; }
+        th, td { text-align: left; padding: 8px; border-bottom: 1px solid #e4e7eb; }
+        tr.unusual { background: #fff4e5; }
+        .amount { text-align: right; font-variant-numeric: tabular-nums; }
+        .grid { display: grid; grid-template-columns: 340px 1fr; gap: 20px; }
+        .stats { color: #52606d; font-size: 13px; }
+        .error { color: #b42318; }
+    </style>
+</head>
+<body>
+<header>
+    <h1>AI Transaction Categoriser</h1>
+    <p>Upload a bank statement CSV (date,description,amount). Claude categorises each row and flags unusual spend.</p>
+</header>
+<main>
+    <div class="card">
+        <input type="file" id="file" accept=".csv">
+        <button id="go">Categorise</button>
+        <span id="status" class="stats"></span>
+    </div>
+    <div id="results" hidden>
+        <div class="grid">
+            <div class="card"><h3>Spend by category</h3><canvas id="chart"></canvas></div>
+            <div class="card">
+                <h3>Transactions</h3>
+                <table>
+                    <thead><tr><th>Date</th><th>Description</th><th class="amount">Amount</th><th>Category</th><th>Reason</th></tr></thead>
+                    <tbody id="rows"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</main>
+<script>
+    let chart;
+    const status = document.getElementById('status');
+    const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+    document.getElementById('go').onclick = async () => {
+        const file = document.getElementById('file').files[0];
+        if (!file) { status.textContent = 'Choose a CSV first.'; return; }
+        const form = new FormData();
+        form.append('file', file);
+        status.className = 'stats';
+        status.textContent = 'Asking Claude...';
+        document.getElementById('go').disabled = true;
+        try {
+            const res = await fetch('/api/categorise', { method: 'POST', body: form });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.detail || res.statusText);
+            render(data);
+            status.textContent = `${data.rows.length} rows · ${data.inputTokens} input / ${data.outputTokens} output tokens · ${data.latencyMs} ms`;
+        } catch (e) {
+            status.className = 'error';
+            status.textContent = e.message;
+        } finally {
+            document.getElementById('go').disabled = false;
+        }
+    };
+
+    function render(data) {
+        document.getElementById('results').hidden = false;
+        document.getElementById('rows').innerHTML = data.rows.map(r => `
+            <tr class="${r.unusual ? 'unusual' : ''}">
+                <td>${esc(r.date)}</td><td>${esc(r.description)}</td>
+                <td class="amount">${Number(r.amount).toFixed(2)}</td>
+                <td>${esc(r.category)}${r.unusual ? ' ⚠️' : ''}</td>
+                <td>${esc(r.reason)}</td>
+            </tr>`).join('');
+        if (chart) chart.destroy();
+        chart = new Chart(document.getElementById('chart'), {
+            type: 'doughnut',
+            data: { labels: Object.keys(data.spendByCategory), datasets: [{ data: Object.values(data.spendByCategory) }] }
+        });
+    }
+</script>
+</body>
+</html>
